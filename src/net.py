@@ -147,7 +147,8 @@ class HttpClient:
         """
         out = {}
         t0 = time.time()
-        with ThreadPoolExecutor(max_workers=self.max_workers) as ex:
+        ex = ThreadPoolExecutor(max_workers=self.max_workers)
+        try:
             futs = {}
             for key, url, accept in jobs:
                 futs[ex.submit(self.get, url, accept)] = key
@@ -179,4 +180,10 @@ class HttpClient:
                     out[key] = res
                     if on_done:
                         on_done(key, res)
-        return out
+            return out
+        finally:
+            # 不能等：旧实现直接用 `with ThreadPoolExecutor(...)`，退出 with 时
+            # shutdown(wait=True) 会把仍在跑的慢请求全部等到结束——deadline
+            # 到了之后还能再拖 20s 超时 × 重试，所谓「硬闸门」形同虚设。
+            # 这里取消还没开始的、也不再等已开始的，让主流程按时返回。
+            ex.shutdown(wait=False, cancel_futures=True)
