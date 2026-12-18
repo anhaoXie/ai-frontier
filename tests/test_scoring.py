@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from src.scoring import (
+    assign_topics,
     dedupe_events,
     dice_sim,
     fresh_score,
@@ -129,3 +130,43 @@ class TestDedupe:
         b = make_item(title="Anthropic hires new safety lead", source_id="s2", group="g2")
         merged = dedupe_events([a, b], {"title_similarity": 0.82}, {"s1": 1, "s2": 2})
         assert len(merged) == 2
+
+
+class TestTopics:
+    """主题词不能拿短英文词做无边界子串匹配。"""
+
+    TOPICS = {
+        "评测与安全": ["eval", "safety", "benchmark"],
+        "产品与商业": ["api", "launch", "release"],
+        "模型与训练": ["distill", "training"],
+        "智能体与工具": ["agent", "tool use"],
+        "推理与效率": ["quantiz", "推理", "量化"],
+    }
+
+    def test_short_english_keywords_do_not_match_inside_other_words(self):
+        # 回归：旧实现 'eval' 命中 retrieval、'api' 命中 rapid —— 都是 +3 的标题命中。
+        it = make_item(title="Retrieval-augmented generation makes rapid progress for agents")
+        assign_topics([it], self.TOPICS)
+        assert "评测与安全" not in it.topics
+        assert "产品与商业" not in it.topics
+        assert "智能体与工具" in it.topics  # agents 是真实命中（词干 + 左边界）
+
+    def test_real_words_still_match(self):
+        it = make_item(title="Safety evaluation of agents calling APIs")
+        assign_topics([it], self.TOPICS)
+        assert "评测与安全" in it.topics
+        assert "产品与商业" in it.topics
+        assert "智能体与工具" in it.topics
+
+    def test_english_stems_still_match_longer_words(self):
+        # 词表里很多是词干：distill→distillation、quantiz→quantization、agent→agents。
+        it = make_item(title="Distillation, quantization and agents")
+        assign_topics([it], self.TOPICS)
+        assert "模型与训练" in it.topics
+        assert "推理与效率" in it.topics
+        assert "智能体与工具" in it.topics
+
+    def test_chinese_keywords_still_match_as_substrings(self):
+        it = make_item(title="端侧量化推理加速实践")
+        assign_topics([it], self.TOPICS)
+        assert "推理与效率" in it.topics

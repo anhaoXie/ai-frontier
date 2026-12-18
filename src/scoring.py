@@ -234,21 +234,42 @@ def _merge(group, src_rank):
 
 # ------------------------------------------------------------------ 主题与打分
 
+_TOPIC_PATTERNS = {}
+
+
+def _topic_pattern(kw: str):
+    """主题关键词的匹配模式：ASCII 词只要求「左边界」。
+
+    右边界故意不加：主题词表里很多是词干（distill→distillation、quantiz→quantization、
+    agent→agents），必须能命中更长的词；但左边必须是词边界，否则 'eval' 会命中
+    retrieval、'api' 会命中 rapid —— 和 salience 那次假命中是同一类问题。
+    含中文的词没有词边界概念，退回普通子串匹配。
+    """
+    p = _TOPIC_PATTERNS.get(kw)
+    if p is None:
+        if re.fullmatch(r"[a-z0-9][a-z0-9 .\-+]*", kw):
+            p = re.compile(r"(?<![a-z0-9])" + re.escape(kw))
+        else:
+            p = re.compile(re.escape(kw))
+        _TOPIC_PATTERNS[kw] = p
+    return p
+
+
 def assign_topics(items, topics_cfg):
     """给每条打主题标签：命中标题/正文里的主题关键词。"""
     compiled = []
     for name, kws in topics_cfg.items():
-        compiled.append((name, [k.lower() for k in kws]))
+        compiled.append((name, [_topic_pattern(k.lower()) for k in kws]))
     for it in items:
         hay_title = it.title.lower()
         hay_body = it.body[:1500].lower()
         hits = []
-        for name, kws in compiled:
+        for name, pats in compiled:
             score = 0
-            for k in kws:
-                if k in hay_title:
+            for pat in pats:
+                if pat.search(hay_title):
                     score += 3
-                elif k in hay_body:
+                elif pat.search(hay_body):
                     score += 1
             if score:
                 hits.append((name, score))
